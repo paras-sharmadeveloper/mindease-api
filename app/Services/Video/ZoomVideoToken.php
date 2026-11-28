@@ -18,7 +18,7 @@ use Illuminate\Support\Facades\Log;
 class ZoomVideoToken
 {
     /** @return array{token: string, sessionName: string, userIdentity: string, role: string, expiresAt: string} */
-    public function issue(Booking $booking, User $user, bool $host): array
+    public function issue(Booking $booking, User $user, bool $host, bool $skipJoinWindow = false): array
     {
         $key = config('services.zoom.sdk_key');
         $secret = config('services.zoom.sdk_secret');
@@ -34,7 +34,8 @@ class ZoomVideoToken
         $opensAt = CarbonImmutable::instance($booking->starts_at)->subMinutes(config('mindease.bookings.join_opens_minutes_before'));
         $endsAt = CarbonImmutable::instance($booking->ends_at);
 
-        if ($now < $opensAt || $now > $endsAt) {
+        // TESTING-JOIN-WINDOW: `skipJoinWindow=true` on the request skips this check. Remove after testing.
+        if (! $skipJoinWindow && ($now < $opensAt || $now > $endsAt)) {
             throw new ApiException('join_window_closed', 'You can join from '.config('mindease.bookings.join_opens_minutes_before').' minutes before the session until it ends.', 409);
         }
 

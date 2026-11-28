@@ -411,6 +411,18 @@ class BookingTest extends ApiTestCase
         $this->postJson("/v1/me/bookings/{$id}/video-token")->assertStatus(409);
     }
 
+    /** TESTING-JOIN-WINDOW: remove with the parameter. */
+    public function test_skip_join_window_param_for_testing(): void
+    {
+        $this->signIn();
+        $id = $this->confirmedBooking(self::WED_9AM); // ~46h away
+        $pending = $this->book()->json('booking.id');
+
+        $this->postJson("/v1/me/bookings/{$id}/video-token")->assertStatus(409)->assertJsonPath('error.code', 'join_window_closed');
+        $this->postJson("/v1/me/bookings/{$id}/video-token?skipJoinWindow=true")->assertOk()->assertJsonPath('sessionName', $id);
+        $this->postJson("/v1/me/bookings/{$pending}/video-token?skipJoinWindow=true")->assertStatus(409)->assertJsonPath('error.code', 'booking_not_confirmed');
+    }
+
     public function test_video_token_needs_zoom_config(): void
     {
         $this->signIn();

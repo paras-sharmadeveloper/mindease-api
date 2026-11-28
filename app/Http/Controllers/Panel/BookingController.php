@@ -144,7 +144,8 @@ class BookingController extends PanelController
             throw new ApiException('forbidden', 'Only the session\'s therapist can join this call.', 403);
         }
 
-        return response()->json($zoom->issue($booking, $request->user(), host: true) + [
+        // TESTING-JOIN-WINDOW: `skipJoinWindow=true` joins outside the 10-minute window. Remove after testing.
+        return response()->json($zoom->issue($booking, $request->user(), host: true, skipJoinWindow: $request->boolean('skipJoinWindow')) + [
             'displayName' => $request->user()->name,
         ]);
     }

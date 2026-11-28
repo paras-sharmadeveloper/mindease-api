@@ -163,12 +163,17 @@ class BookingController extends Controller
      * - Sessions are not recorded.
      * - After the call, the booking becomes `completed` if both the client and the therapist joined.
      *
+     * **TESTING ONLY:** send `skipJoinWindow=true` (query or body) to get a token outside the join window. The
+     * booking must still be confirmed. This parameter will be removed before launch.
+     *
      * **Errors:** `404` not this user's booking · `409 booking_not_confirmed` · `409 join_window_closed` (too early
      * or ended; show `error.message`) · `429 rate_limited` (more than 10 a minute) · `503 video_unavailable`.
      */
     public function videoToken(Request $request, string $bookingId, ZoomVideoToken $zoom): JsonResponse
     {
-        return response()->json($zoom->issue($this->owned($request, $bookingId), $request->user(), host: false));
+        // TESTING-JOIN-WINDOW: `?skipJoinWindow=true` (or in the body) joins outside the 10-minute window. Remove after testing.
+        return response()->json($zoom->issue($this->owned($request, $bookingId), $request->user(), host: false,
+            skipJoinWindow: $request->boolean('skipJoinWindow')));
     }
 
     /** Other users' bookings are a plain 404, so ids can't be probed. */
