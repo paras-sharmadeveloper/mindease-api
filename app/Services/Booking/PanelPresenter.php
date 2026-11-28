@@ -39,6 +39,10 @@ class PanelPresenter
         return [
             'therapistId' => $therapist->id,
             'timezone' => $therapist->timezone,
+            // How hours are cut into slots (same rule as SlotService), so the panel can preview them.
+            'sessionMinutes' => (int) config('mindease.bookings.session_minutes'),
+            'bufferMinutes' => (int) config('mindease.bookings.buffer_minutes'),
+            'minNoticeHours' => (int) config('mindease.bookings.min_notice_hours'),
             'windows' => $therapist->availability()->orderBy('weekday')->orderBy('start_time')->get()
                 ->map(fn ($w) => ['weekday' => $w->weekday, 'start' => substr($w->start_time, 0, 5), 'end' => substr($w->end_time, 0, 5)])
                 ->values(),

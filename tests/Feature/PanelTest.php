@@ -123,7 +123,9 @@ class PanelTest extends ApiTestCase
         $url = "/v1/panel/therapists/{$this->therapist->id}/availability";
 
         $this->putJson($url, ['windows' => [['weekday' => 2, 'start' => '09:00', 'end' => '12:00']]])
-            ->assertOk()->assertJsonPath('windows.0', ['weekday' => 2, 'start' => '09:00', 'end' => '12:00']);
+            ->assertOk()->assertJsonPath('windows.0', ['weekday' => 2, 'start' => '09:00', 'end' => '12:00'])
+            // The panel previews slots from these (same rule as SlotService).
+            ->assertJsonPath('sessionMinutes', 50)->assertJsonPath('bufferMinutes', 10)->assertJsonPath('minNoticeHours', 12);
 
         // Tue 3 Nov Sydney 09:00-12:00 = 3 slots (50 min + 10 min buffer).
         $slots = fn () => $this->getJson("/v1/therapists/{$this->therapist->id}/slots?from=2026-11-02T12:00:00Z&to=2026-11-04T00:00:00Z")->json('slots');
