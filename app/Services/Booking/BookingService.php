@@ -186,6 +186,73 @@ class BookingService
         return $booking;
     }
 
+    /**
+     * Move a confirmed booking to another free slot with the same therapist. Same price and payment: nothing is
+     * charged or refunded. The old slot is freed and the new one taken in one transaction, so a failure (slot gone)
+     * leaves the booking exactly as it was. Moving to the time it already has returns it unchanged.
+     */
+    public function reschedule(Booking $booking, CarbonImmutable $startsAt): Booking
+    {
+        if ($booking->status === Booking::PENDING) {
+            // Paid but not confirmed yet (no webhook): confirm first so a paid booking can be moved.
+            $booking = $this->syncPayment($booking);
+        }
+        if (! $this->canReschedule($booking)) {
+            throw $this->notReschedulable($booking);
+        }
+        if ($startsAt->equalTo($booking->starts_at)) {
+            return $booking;
+        }
+
+        try {
+            DB::transaction(function () use ($booking, $startsAt) {
+                Therapist::whereKey($booking->therapist_id)->lockForUpdate()->first();
+                $locked = Booking::whereKey($booking->id)->lockForUpdate()->first();
+
+                if (! $this->canReschedule($locked)) {
+                    throw $this->notReschedulable($locked);
+                }
+                if (! $this->slots->isBookable($booking->therapist, $startsAt)) {
+                    throw $this->slotUnavailable();
+                }
+
+                $locked->update([
+                    'starts_at' => $startsAt,
+                    'ends_at' => $startsAt->addMinutes(config('mindease.bookings.session_minutes')),
+                    'slot_lock' => Booking::slotLock($startsAt),
+                    'rescheduled_at' => now(),
+                    'reschedule_count' => $locked->reschedule_count + 1,
+                ]);
+            });
+        } catch (UniqueConstraintViolationException) {
+            throw $this->slotUnavailable();
+        }
+
+        return $booking->refresh()->load(['therapist.user', 'payment']);
+    }
+
+    /** Confirmed, and at least reschedule_cutoff_hours before the session starts. */
+    public function canReschedule(Booking $booking): bool
+    {
+        return $booking->status === Booking::CONFIRMED
+            && now()->addHours(config('mindease.bookings.reschedule_cutoff_hours'))->lessThanOrEqualTo($booking->starts_at);
+    }
+
+    /** Money was taken for this booking (even if later refunded), so there is something to put on a receipt. */
+    public function hasReceipt(Booking $booking): bool
+    {
+        return in_array($booking->payment?->status, ['succeeded', 'refunded', 'partially_refunded'], true);
+    }
+
+    private function notReschedulable(Booking $booking): ApiException
+    {
+        $hours = config('mindease.bookings.reschedule_cutoff_hours');
+
+        return $booking->status === Booking::CONFIRMED
+            ? new ApiException('reschedule_too_late', "Sessions can be moved up to {$hours} hours before they start.", 409)
+            : new ApiException('booking_not_reschedulable', 'Only a confirmed booking can be moved to another time.', 409);
+    }
+
     public function isCancellable(Booking $booking): bool
     {
         return in_array($booking->status, [Booking::PENDING, Booking::CONFIRMED], true)

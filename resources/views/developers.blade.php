@@ -103,9 +103,9 @@ td code { white-space: nowrap; }
 
 /* Method badges */
 .badge { display: inline-block; font: 700 11px "JetBrains Mono", monospace; padding: 3px 8px; border-radius: 6px; color: #fff; letter-spacing: .3px; }
-.GET { background: var(--get); } .POST { background: var(--post); } .PUT { background: var(--put); } .DELETE { background: var(--delete); }
-nav.side a .m.GET, nav.side a .m.POST, nav.side a .m.PUT, nav.side a .m.DELETE { background: none; }
-nav.side .m.GET { color: var(--get); } nav.side .m.POST { color: var(--post); } nav.side .m.PUT { color: var(--put); } nav.side .m.DELETE { color: var(--delete); }
+.GET { background: var(--get); } .POST { background: var(--post); } .PUT, .PATCH { background: var(--put); } .DELETE { background: var(--delete); }
+nav.side a .m.GET, nav.side a .m.POST, nav.side a .m.PUT, nav.side a .m.PATCH, nav.side a .m.DELETE { background: none; }
+nav.side .m.GET { color: var(--get); } nav.side .m.POST { color: var(--post); } nav.side .m.PUT, nav.side .m.PATCH { color: var(--put); } nav.side .m.DELETE { color: var(--delete); }
 .endpoint-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0 16px; padding: 10px 14px; border-radius: 14px; background: var(--chip); }
 .endpoint-line code { background: none; padding: 0; font-size: 14px; color: var(--heading); }
 .tags { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
@@ -592,6 +592,10 @@ Future&lt;void&gt; flush() async {
       <p><code>pending</code> → <code>confirmed</code> → <code>completed</code> or <code>no_show</code>. A booking can also become <code>cancelled</code>, with <code>cancelReason</code> set to <code>user</code>, <code>expired</code>, <code>replaced</code>, <code>payment_failed</code> or <code>therapist</code>. An unpaid hold lapses at <code>holdExpiresAt</code>, 15 minutes after it was created.</p>
       <h3>My Bookings &amp; cancel</h3>
       <p>Use <code>?scope=upcoming</code> and <code>?scope=past</code> for the two tabs. Before cancelling, show <code>refundIfCancelledCents</code> and offer Cancel only if <code>canCancel</code> is true. <code>POST /me/bookings/{id}/cancel</code> is safe to retry.</p>
+      <h3>Reschedule</h3>
+      <p>Show <b>Reschedule</b> only while <code>canReschedule</code> is true: the booking is <code>confirmed</code> and starts at least 12 hours from now. Load free times from <code>GET /therapists/{booking.therapist.id}/slots</code> and send the chosen <code>startsAt</code> to <code>PATCH /me/bookings/{id}</code>. The same booking moves to the new time (same <code>id</code>, price and payment; nothing is charged or refunded) and the old time is freed. On <code>409 slot_unavailable</code>, reload the slots and let the user choose again.</p>
+      <h3>View receipt</h3>
+      <p>Show <b>View receipt</b> while <code>canEmailReceipt</code> is true (the booking was paid). <code>POST /me/bookings/{id}/receipt</code> with an optional <code>{ "timezone": "Australia/Sydney" }</code> (the phone's IANA timezone) emails the receipt to the account's email address and returns <code>202 { sent, to }</code>. Show "We've emailed your receipt to {to}." The app never sends an email address. Limit: 3 a minute, 10 an hour.</p>
       <div class="note warn"><b>Placeholders.</b> The price, session length (50 min) and refund rule (full refund ≥ 24 h before the start) may change when the client confirms them. The response shapes will not change, so always read these values from the API.</div>
       <div class="tbl-wrap"><table>
         <tr><th>Error</th><th>What to do</th></tr>
@@ -737,7 +741,7 @@ const BID = '01a180a2-7c1e-71d0-8f0e-3b2a9d4c6e11';
 const USER = { id: '01a18094-c540-7204-9d17-ec999dd6a9f7', email: 'demo@mindease.test', firstName: 'Demo', lastName: 'User', preferredName: null, mobile: null, photoUrl: null, remindersEnabled: true, pendingEmail: null, createdAt: '2026-10-28T03:36:35.000Z' };
 const THERAPIST = { id: TID, name: 'Dr Sam Lee', bio: 'Registered psychologist (sample profile).', specialties: [{ key: 'anxiety', label: 'Anxiety' }, { key: 'stress', label: 'Stress' }], photoUrl: null, timezone: 'Australia/Sydney', priceCents: 15000, currency: 'aud', sessionMinutes: 50 };
 const REC = { programId: 'mhfa', focusPhases: [{ phaseId: 'p2', number: 2, title: 'Check Yourself, Kindly', color: '#ED7E1C', reasons: ['You want help managing stress', 'Your sleep has been unsettled'] }], showSupport: false, suggestProfessional: true, dailyMinutes: '10', learningStyle: 'watch', preferredKind: 'watch', focusAreas: [{ key: 'stress', label: 'Stress' }, { key: 'sleep', label: 'Sleep' }] };
-const BOOKING = { id: BID, status: 'confirmed', cancelReason: null, startsAt: '2026-11-02T22:00:00.000Z', endsAt: '2026-11-02T22:50:00.000Z', holdExpiresAt: null, therapist: { id: TID, name: 'Dr Sam Lee', photoUrl: null }, priceCents: 15000, currency: 'aud', notes: null, focus: [{ key: 'anxiety', label: 'Anxiety' }], mobile: '+61412345678', payment: { status: 'succeeded', amountCents: 15000, refundedCents: 0 }, canCancel: true, refundIfCancelledCents: 15000, joinOpensAt: '2026-11-02T21:50:00.000Z', createdAt: '2026-10-28T04:10:00.000Z' };
+const BOOKING = { id: BID, status: 'confirmed', cancelReason: null, startsAt: '2026-11-02T22:00:00.000Z', endsAt: '2026-11-02T22:50:00.000Z', rescheduledAt: null, rescheduleCount: 0, holdExpiresAt: null, therapist: { id: TID, name: 'Dr Sam Lee', photoUrl: null }, priceCents: 15000, currency: 'aud', notes: null, focus: [{ key: 'anxiety', label: 'Anxiety' }], mobile: '+61412345678', payment: { status: 'succeeded', amountCents: 15000, refundedCents: 0 }, canCancel: true, canReschedule: true, canEmailReceipt: true, refundIfCancelledCents: 15000, joinOpensAt: '2026-11-02T21:50:00.000Z', createdAt: '2026-10-28T04:10:00.000Z' };
 const PHASE = (id, unlocked, extra = {}) => Object.assign({ unlocked, completedAt: null, pointsAwarded: null, counts: { lessons: { done: 0, total: 3 }, videos: { done: 0, total: 3 }, activity: false, quiz: false }, lessons: {}, videos: {}, activity: null, quiz: { attempts: [], passed: false, passedAt: null, bestScore: null } }, extra);
 const PROGRESS = { programId: 'mhfa', contentVersion: '1.0.0', phases: {
   p1: PHASE('p1', true, { counts: { lessons: { done: 1, total: 3 }, videos: { done: 0, total: 3 }, activity: false, quiz: false }, lessons: { p1l1: { readAt: '2026-10-28T03:36:47.000Z' } }, videos: { p1v1: { position: 41.5, watched: '1'.repeat(38) + '0'.repeat(32), watchedSeconds: 38, duration: 70, percent: 54, completedAt: null } } }),
@@ -757,7 +761,7 @@ const ERRORS = [
   [422, 'activity_empty · quiz_incomplete · invalid_answer', 'Fix the input. Retrying won\'t help.'],
   [422, 'idempotency_key_reused', 'Bug: the same key was sent with a different body.'],
   [409, 'idempotency_in_progress', 'Retry in a moment with the same key.'],
-  [409, 'slot_unavailable · booking_not_cancellable · booking_not_confirmed · join_window_closed', 'See the Booking and Video guides.'],
+  [409, 'slot_unavailable · booking_not_cancellable · reschedule_too_late · booking_not_reschedulable · receipt_unavailable · booking_not_confirmed · join_window_closed', 'See the Booking and Video guides.'],
   [429, 'rate_limited', 'Wait for <code>Retry-After</code> seconds.'],
   [502, 'payment_unavailable', 'Retry with the same Idempotency-Key.'],
   [503, 'video_unavailable', 'Try again later.'],
@@ -916,6 +920,18 @@ const GROUPS = [
     params: [['bookingId', 'path', 'uuid', true, '']], sample: { bookingId: BID },
     response: [200, Object.assign({}, BOOKING, { status: 'cancelled', cancelReason: 'user', canCancel: false, refundIfCancelledCents: 0, payment: { status: 'refunded', amountCents: 15000, refundedCents: 15000 } })],
     errors: [[409, 'booking_not_cancellable', '']] },
+  { id: 'reschedule-booking', method: 'PATCH', path: '/me/bookings/{bookingId}', title: 'Reschedule a booking', auth: true,
+    desc: 'Moves a <code>confirmed</code> booking to another free slot with the same therapist, while <code>canReschedule</code> is true (at least 12 hours before it starts). Same booking id, price and payment: nothing is charged or refunded. The old time is freed. Sending the current time changes nothing.',
+    params: [['bookingId', 'path', 'uuid', true, ''], ['startsAt', 'body', 'ISO date', true, 'The new slot: exactly a <code>startsAt</code> from <code>/therapists/{therapistId}/slots</code>.']], sample: { bookingId: BID },
+    body: { startsAt: '2026-11-03T22:00:00.000Z' },
+    response: [200, Object.assign({}, BOOKING, { startsAt: '2026-11-03T22:00:00.000Z', endsAt: '2026-11-03T22:50:00.000Z', joinOpensAt: '2026-11-03T21:50:00.000Z', rescheduledAt: '2026-10-29T02:00:00.000Z', rescheduleCount: 1 })],
+    errors: [[404, 'not_found', ''], [409, 'slot_unavailable', 'Taken meanwhile: reload the slots'], [409, 'reschedule_too_late', 'Less than 12 h to go'], [409, 'booking_not_reschedulable', 'Not confirmed'], [422, 'validation_failed', 'field: startsAt'], [429, 'rate_limited', '']] },
+  { id: 'booking-receipt', method: 'POST', path: '/me/bookings/{bookingId}/receipt', title: 'Email the receipt', auth: true,
+    desc: 'The "View receipt" button. Emails a payment receipt to the signed-in user\'s account email (queued; can take a minute). Only while <code>canEmailReceipt</code> is true. Notes and focus areas are never in the email.',
+    params: [['bookingId', 'path', 'uuid', true, ''], ['timezone', 'body', 'string', false, 'The phone\'s IANA timezone, e.g. <code>Australia/Sydney</code>, for the session time in the email. Default: the therapist\'s.']], sample: { bookingId: BID },
+    body: { timezone: 'Australia/Sydney' },
+    response: [202, { sent: true, to: USER.email }],
+    errors: [[404, 'not_found', ''], [409, 'receipt_unavailable', 'Not paid'], [422, 'validation_failed', 'field: timezone'], [429, 'rate_limited', '3 a minute, 10 an hour']] },
   { id: 'video-token', method: 'POST', path: '/me/bookings/{bookingId}/video-token', title: 'Get a video call token', auth: true,
     desc: 'Returns a ready-to-use Zoom Video SDK JWT (signed by the server) for <code>flutter_zoom_videosdk</code>. Join with <code>sessionName</code> exactly as returned and <code>token</code>. Only for confirmed bookings, from <code>joinOpensAt</code> until <code>endsAt</code>. Get a new one each time the user joins or rejoins; never store it, and never put Zoom keys in the app. See the video guide.',
     params: [['bookingId', 'path', 'uuid', true, '']], sample: { bookingId: BID },

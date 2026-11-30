@@ -267,6 +267,8 @@ Sessions are paid with Stripe and held over Zoom Video SDK. Prices, refund rules
 | POST | `/me/bookings` | `Idempotency-Key` optional for now (recommended: it stops a retry from booking twice). Body below. `201 { booking, payment: { clientSecret, publishableKey, status } }` |
 | GET | `/me/bookings?scope=upcoming\|past` | List of `booking` |
 | GET | `/me/bookings/{id}` | `booking` |
+| PATCH | `/me/bookings/{id}` | Reschedule. Body `{ startsAt }`. Returns `booking` |
+| POST | `/me/bookings/{id}/receipt` | Emails the receipt. Optional body `{ timezone }`. `202 { sent, to }` |
 | POST | `/me/bookings/{id}/cancel` | Returns `booking`. Safe to retry |
 | POST | `/me/bookings/{id}/video-token` | `{ token, sessionName, userIdentity, role, expiresAt }` for `flutter_zoom_videosdk` |
 
@@ -294,7 +296,7 @@ POST /me/bookings
 
 The booking (and `GET /me/bookings`) now also returns `focus: [{ key, label }]` and `mobile`. The therapist sees both in the web panel. Errors: `422` with `field: focus.0`, `mobile` or `paymentMethodId`, and `402 payment_declined`.
 
-`booking`: `{ id, status, cancelReason, cancelReasonLabel, cancelledAt, startsAt, endsAt, holdExpiresAt, therapist: { id, name, photoUrl }, priceCents, currency, notes, focus, mobile, payment: { status, amountCents, refundedCents } | null, canCancel, refundIfCancelledCents, joinOpensAt, createdAt }`
+`booking`: `{ id, status, cancelReason, cancelReasonLabel, cancelledAt, startsAt, endsAt, rescheduledAt, rescheduleCount, holdExpiresAt, therapist: { id, name, photoUrl }, priceCents, currency, notes, focus, mobile, payment: { status, amountCents, refundedCents } | null, canCancel, canReschedule, canEmailReceipt, refundIfCancelledCents, joinOpensAt, createdAt }`
 
 `status`: `pending` (slot held, awaiting payment) → `confirmed` → `completed` | `no_show`; or `cancelled` (`cancelReason`: `user`, `expired`, `replaced`, `payment_failed`, `therapist`). `cancelReasonLabel` is the same reason as a ready-to-show sentence (e.g. "Payment wasn't completed within the hold time, so the slot was released."); show it on a cancelled booking instead of a bare "Cancelled". `cancelledAt` is when it happened (UTC).
 
@@ -310,6 +312,51 @@ The booking (and `GET /me/bookings`) now also returns `focus: [{ key, label }]` 
 **Cancellation:** `canCancel` and `refundIfCancelledCents` tell the app what to show before the user confirms. Current placeholder rule: a full refund when cancelled at least 24 hours before the start, otherwise no refund.
 
 **Joining the call:** request a token from `joinOpensAt` (10 minutes before the start) until `endsAt`. Request a new token each time the user joins; do not store it. Full flow below.
+
+### Reschedule a booking
+
+The user can move a confirmed session to another time with the same therapist. Nothing is charged or refunded: the booking keeps its price and payment, and the old time is offered to others again.
+
+1. Show "Reschedule" only while `canReschedule` is `true`. That means the booking is `confirmed` and starts at least 12 hours from now.
+2. Load the free times with `GET /therapists/{therapistId}/slots`, the same list used for booking. Use `booking.therapist.id`.
+3. When the user picks a time, send that slot's `startsAt`:
+
+```
+PATCH /me/bookings/{id}
+{ "startsAt": "2026-12-01T10:00:00.000Z" }
+```
+
+4. The response is the updated `booking`, with the new `startsAt`, `endsAt` and `joinOpensAt`, plus `rescheduledAt` and `rescheduleCount`. The booking `id` does not change.
+
+| Error | Meaning | What to show |
+|---|---|---|
+| `409 slot_unavailable` | Someone else just took that time | Reload the slots and ask the user to choose again |
+| `409 reschedule_too_late` | Less than 12 hours before the session | `error.message` |
+| `409 booking_not_reschedulable` | The booking isn't confirmed (unpaid, cancelled or finished) | `error.message` |
+| `422` | `startsAt` missing or not a date | Form error |
+| `429 rate_limited` | More than 10 requests a minute | Try again shortly |
+
+Sending the time the booking already has changes nothing. If the request fails, the booking stays at its old time.
+
+### Email the receipt ("View receipt")
+
+"View receipt" emails a payment receipt to the email address on the user's account. The app does not send the email address.
+
+```
+POST /me/bookings/{id}/receipt
+{ "timezone": "Australia/Sydney" }
+```
+
+- `timezone` is optional. Send the phone's IANA timezone so the session time in the email matches the user's clock. Without it, the therapist's timezone is used.
+- Show the button only while `canEmailReceipt` is `true`, which means the booking has been paid. A refunded booking still has a receipt, and the receipt shows the refunded amount.
+- The response is `202 { "sent": true, "to": "user@example.com" }`. Show something like "We've emailed your receipt to user@example.com." The email is queued, so it can take a minute to arrive.
+- The receipt shows the receipt number, payment date, therapist, session date and time, duration, status, amount paid, any refund, the total, the booking ID and the payment reference. For privacy it never includes notes or focus areas.
+
+| Error | Meaning |
+|---|---|
+| `409 receipt_unavailable` | The booking hasn't been paid |
+| `422` | `timezone` isn't a valid IANA timezone |
+| `429 rate_limited` | More than 3 a minute or 10 an hour |
 
 ### Video call (Zoom Video SDK)
 

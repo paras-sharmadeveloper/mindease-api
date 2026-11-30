@@ -44,6 +44,9 @@ return [
         // later = late_cancel_refund_percent.
         'refund_cutoff_hours' => (int) env('MINDEASE_REFUND_CUTOFF_HOURS', 24),
         'late_cancel_refund_percent' => (int) env('MINDEASE_LATE_CANCEL_REFUND_PERCENT', 0),
+        // A confirmed booking can be moved to another free slot (same price, no new payment) until this many
+        // hours before it starts.
+        'reschedule_cutoff_hours' => (int) env('MINDEASE_RESCHEDULE_CUTOFF_HOURS', 12),
         // Video token window around the session.
         'join_opens_minutes_before' => (int) env('MINDEASE_JOIN_OPENS_MINUTES_BEFORE', 10),
     ],

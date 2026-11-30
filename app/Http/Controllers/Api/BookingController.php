@@ -6,6 +6,7 @@ use App\Exceptions\ApiException;
 use App\Http\Controllers\Controller;
 use App\Models\Booking;
 use App\Models\Therapist;
+use App\Notifications\BookingReceiptNotification;
 use App\Services\Booking\BookingPresenter;
 use App\Services\Booking\BookingService;
 use App\Services\Video\ZoomVideoToken;
@@ -17,7 +18,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
-#[Group('Bookings', 'Book, pay for, cancel and join therapy sessions.', weight: 9)]
+#[Group('Bookings', 'Book, pay for, reschedule, cancel and join therapy sessions, and email receipts.', weight: 9)]
 class BookingController extends Controller
 {
     /**
@@ -124,6 +125,63 @@ class BookingController extends Controller
         $booking = $this->owned($request, $bookingId);
 
         return response()->json($presenter->booking($bookings->awaitsPayment($booking) ? $bookings->syncPayment($booking) : $booking));
+    }
+
+    /**
+     * Reschedule a booking.
+     *
+     * Moves a `confirmed` booking to another free slot with the **same therapist**. Body: `{ "startsAt": "..." }`,
+     * a slot's `startsAt` from GET /therapists/{therapistId}/slots (the same list as for booking). No new payment
+     * and no refund: the price and payment stay as they are, and the old time is freed for others.
+     *
+     * Allowed while `canReschedule` is true: confirmed, and at least 12 hours before the session starts.
+     * Sending the time the booking already has changes nothing. Returns the updated booking (`startsAt`, `endsAt`,
+     * `joinOpensAt`, `rescheduledAt`, `rescheduleCount`).
+     *
+     * **Errors:** `404` not this user's booking · `409 booking_not_reschedulable` (not confirmed) ·
+     * `409 reschedule_too_late` (less than 12 hours to go; show `error.message`) · `409 slot_unavailable`
+     * (that time was just taken: reload the slots) · `422` missing or invalid `startsAt` · `429 rate_limited`.
+     */
+    public function update(Request $request, string $bookingId, BookingService $bookings, BookingPresenter $presenter): JsonResponse
+    {
+        $input = $request->validate(['startsAt' => ['required', 'date']]);
+
+        $booking = $bookings->reschedule($this->owned($request, $bookingId), CarbonImmutable::parse($input['startsAt'])->utc());
+
+        return response()->json($presenter->booking($booking));
+    }
+
+    /**
+     * Email the receipt.
+     *
+     * The "View receipt" button: emails a payment receipt for this booking to the signed-in user's account email.
+     * Optional body `{ "timezone": "Australia/Sydney" }` (the phone's IANA timezone) for the session time in the
+     * email; without it the therapist's timezone is used.
+     *
+     * Available while `canEmailReceipt` is true: the booking was paid (also after a refund; the receipt then shows
+     * the refunded amount). The email is queued, so it can take a minute to arrive.
+     *
+     * Returns `202 { "sent": true, "to": "<account email>" }`. Show e.g. "We've emailed your receipt to ...".
+     *
+     * **Errors:** `404` not this user's booking · `409 receipt_unavailable` (not paid) · `422` invalid `timezone` ·
+     * `429 rate_limited` (more than 3 a minute or 10 an hour).
+     */
+    public function receipt(Request $request, string $bookingId, BookingService $bookings): JsonResponse
+    {
+        $timezone = $request->validate(['timezone' => ['sometimes', 'nullable', 'string', 'timezone:all']])['timezone'] ?? null;
+
+        $booking = $this->owned($request, $bookingId);
+        if ($bookings->awaitsPayment($booking)) {
+            $booking = $bookings->syncPayment($booking);
+        }
+        if (! $bookings->hasReceipt($booking)) {
+            throw new ApiException('receipt_unavailable', 'A receipt is available once the booking has been paid.', 409);
+        }
+
+        $user = $request->user();
+        $user->notify(new BookingReceiptNotification($booking, $timezone));
+
+        return response()->json(['sent' => true, 'to' => $user->email], 202);
     }
 
     /**

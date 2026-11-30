@@ -38,6 +38,8 @@ class Booking extends Model
             'hold_expires_at' => 'datetime',
             'confirmed_at' => 'datetime',
             'cancelled_at' => 'datetime',
+            'rescheduled_at' => 'datetime',
+            'reschedule_count' => 'integer',
             'therapist_hidden_at' => 'datetime',
             'video_started_at' => 'datetime',
             'client_joined_at' => 'datetime',

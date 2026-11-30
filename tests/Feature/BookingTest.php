@@ -5,12 +5,15 @@ namespace Tests\Feature;
 use App\Models\Booking;
 use App\Models\Therapist;
 use App\Models\User;
+use App\Notifications\BookingReceiptNotification;
 use App\Services\Payments\PaymentGateway;
 use Firebase\JWT\JWT;
 use Firebase\JWT\Key;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
+use Laravel\Sanctum\Sanctum;
 use Tests\Fakes\FakePaymentGateway;
 
 /**
@@ -549,5 +552,96 @@ class BookingTest extends ApiTestCase
             $this->book()->assertCreated();
         }
         $this->book()->assertStatus(429)->assertJsonPath('error.code', 'rate_limited');
+    }
+
+    public function test_reschedule_moves_a_confirmed_booking_and_frees_the_old_slot(): void
+    {
+        $this->signIn();
+        $id = $this->confirmedBooking(self::TUE_9AM);
+        $this->getJson("/v1/me/bookings/{$id}")->assertJsonPath('canReschedule', true)->assertJsonPath('rescheduledAt', null);
+
+        $this->patchJson("/v1/me/bookings/{$id}", ['startsAt' => self::WED_9AM])->assertOk()
+            ->assertJsonPath('id', $id)->assertJsonPath('status', 'confirmed')
+            ->assertJsonPath('startsAt', self::WED_9AM)->assertJsonPath('endsAt', '2026-11-03T22:50:00.000Z')
+            ->assertJsonPath('rescheduleCount', 1)->assertJsonPath('payment.amountCents', 15000)
+            ->assertJsonPath('rescheduledAt', '2026-11-02T00:00:00.000Z');
+
+        // No new charge, no refund; the old slot is offered again and someone else can book it.
+        $this->assertCount(1, $this->stripe->intents);
+        $this->assertCount(0, $this->stripe->refunds);
+        $this->signIn();
+        $this->book(self::TUE_9AM)->assertCreated();
+
+        // Same time again is a no-op.
+        Sanctum::actingAs(Booking::findOrFail($id)->user);
+        $this->patchJson("/v1/me/bookings/{$id}", ['startsAt' => self::WED_9AM])->assertOk()->assertJsonPath('rescheduleCount', 1);
+    }
+
+    public function test_reschedule_rejects_taken_slots_late_changes_and_unpaid_bookings(): void
+    {
+        $other = $this->signIn();
+        $this->confirmedBooking(self::WED_9AM);
+
+        $this->signIn();
+        $id = $this->confirmedBooking(self::TUE_9AM);
+
+        $this->patchJson("/v1/me/bookings/{$id}", ['startsAt' => self::WED_9AM])->assertStatus(409)->assertJsonPath('error.code', 'slot_unavailable');
+        $this->patchJson("/v1/me/bookings/{$id}", ['startsAt' => '2026-11-03T22:30:00.000Z'])->assertStatus(409)->assertJsonPath('error.code', 'slot_unavailable');
+        $this->patchJson("/v1/me/bookings/{$id}", [])->assertStatus(422);
+        $this->assertSame(self::TUE_9AM, $this->getJson("/v1/me/bookings/{$id}")->json('startsAt'));
+
+        // Someone else's booking is a 404.
+        Sanctum::actingAs($other);
+        $this->patchJson("/v1/me/bookings/{$id}", ['startsAt' => '2026-11-04T22:00:00.000Z'])->assertNotFound();
+
+        // Less than 12 hours to go.
+        Sanctum::actingAs(Booking::findOrFail($id)->user);
+        $this->travelTo(Carbon::parse('2026-11-02T11:00:00Z'));
+        $this->getJson("/v1/me/bookings/{$id}")->assertJsonPath('canReschedule', false);
+        $this->patchJson("/v1/me/bookings/{$id}", ['startsAt' => '2026-11-04T22:00:00.000Z'])->assertStatus(409)->assertJsonPath('error.code', 'reschedule_too_late');
+
+        // Unpaid hold.
+        $pending = $this->book('2026-11-04T23:00:00.000Z')->assertCreated()->json('booking.id');
+        $this->patchJson("/v1/me/bookings/{$pending}", ['startsAt' => '2026-11-05T22:00:00.000Z'])->assertStatus(409)->assertJsonPath('error.code', 'booking_not_reschedulable');
+    }
+
+    public function test_receipt_is_emailed_to_the_account_email(): void
+    {
+        Notification::fake();
+        $user = $this->signIn(User::factory()->create(['email' => 'client@example.com', 'first_name' => 'Alex']));
+        $id = $this->confirmedBooking(self::TUE_9AM);
+
+        $this->getJson("/v1/me/bookings/{$id}")->assertJsonPath('canEmailReceipt', true);
+        $this->postJson("/v1/me/bookings/{$id}/receipt", ['timezone' => 'Asia/Kolkata'])->assertStatus(202)
+            ->assertExactJson(['sent' => true, 'to' => 'client@example.com']);
+
+        Notification::assertSentTo($user, BookingReceiptNotification::class, function ($n) use ($user, $id) {
+            $mail = $n->toMail($user);
+            $html = view($mail->view[0], $mail->viewData)->render();
+            $this->assertStringStartsWith('Your MindEase receipt ME-', $mail->subject);
+            $this->assertStringContainsString('Dr Sam Lee', $html);
+            $this->assertStringContainsString('$150.00 AUD', $html);
+            $this->assertStringContainsString('3:30 AM to 4:20 AM (IST)', $html); // 22:00Z in India
+            $this->assertStringContainsString($id, $html);
+
+            return true;
+        });
+
+        $this->postJson("/v1/me/bookings/{$id}/receipt", ['timezone' => 'Mars/Base'])->assertStatus(422);
+    }
+
+    public function test_receipt_needs_a_paid_booking_and_is_rate_limited(): void
+    {
+        Notification::fake();
+        $this->signIn();
+        $pending = $this->book()->assertCreated()->json('booking.id');
+        $this->getJson("/v1/me/bookings/{$pending}")->assertJsonPath('canEmailReceipt', false);
+        $this->postJson("/v1/me/bookings/{$pending}/receipt")->assertStatus(409)->assertJsonPath('error.code', 'receipt_unavailable');
+
+        $id = $this->confirmedBooking(self::WED_9AM);
+        $this->postJson("/v1/me/bookings/{$id}/receipt")->assertStatus(202);
+        $this->postJson("/v1/me/bookings/{$id}/receipt")->assertStatus(202);
+        $this->postJson("/v1/me/bookings/{$id}/receipt")->assertStatus(429)->assertJsonPath('error.code', 'rate_limited');
+        Notification::assertCount(2);
     }
 }

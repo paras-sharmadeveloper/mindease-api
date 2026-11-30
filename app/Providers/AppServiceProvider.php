@@ -2,6 +2,9 @@
 
 namespace App\Providers;
 
+use App\Services\ContentRepository;
+use App\Services\Payments\PaymentGateway;
+use App\Services\Payments\StripeGateway;
 use Dedoc\Scramble\Scramble;
 use Dedoc\Scramble\Support\Generator\OpenApi;
 use Dedoc\Scramble\Support\Generator\SecurityScheme;
@@ -12,16 +15,17 @@ use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
+use Stripe\StripeClient;
 
 class AppServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
         // One instance per request (memoises decoded program + config).
-        $this->app->scoped(\App\Services\ContentRepository::class);
+        $this->app->scoped(ContentRepository::class);
 
-        $this->app->singleton(\App\Services\Payments\PaymentGateway::class, fn () => new \App\Services\Payments\StripeGateway(
-            new \Stripe\StripeClient(['api_key' => config('services.stripe.secret') ?: null]),
+        $this->app->singleton(PaymentGateway::class, fn () => new StripeGateway(
+            new StripeClient(['api_key' => config('services.stripe.secret') ?: null]),
         ));
     }
 
@@ -66,6 +70,13 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('bookings-create', fn (Request $request) => [
             Limit::perMinute(5)->by('booking:'.($request->user()?->id ?: $request->ip())),
             Limit::perHour(20)->by('booking-hour:'.($request->user()?->id ?: $request->ip())),
+        ]);
+
+        // PATCH /me/bookings/{id} (reschedule) and POST /me/bookings/{id}/receipt (sends an email).
+        RateLimiter::for('bookings-update', fn (Request $request) => Limit::perMinute(10)->by('booking-update:'.($request->user()?->id ?: $request->ip())));
+        RateLimiter::for('booking-receipt', fn (Request $request) => [
+            Limit::perMinute(3)->by('receipt:'.($request->user()?->id ?: $request->ip())),
+            Limit::perHour(10)->by('receipt-hour:'.($request->user()?->id ?: $request->ip())),
         ]);
 
         // Video tokens: a join or rejoin needs one; more than this is a loop or abuse.

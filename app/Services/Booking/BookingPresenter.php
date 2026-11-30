@@ -79,6 +79,8 @@ class BookingPresenter
             'cancelledAt' => $booking->cancelled_at ? Iso::utc($booking->cancelled_at) : null,
             'startsAt' => Iso::utc($booking->starts_at),
             'endsAt' => Iso::utc($booking->ends_at),
+            'rescheduledAt' => $booking->rescheduled_at ? Iso::utc($booking->rescheduled_at) : null,
+            'rescheduleCount' => $booking->reschedule_count ?? 0,
             'holdExpiresAt' => $booking->status === Booking::PENDING ? Iso::utc($booking->hold_expires_at) : null,
             'therapist' => [
                 'id' => $booking->therapist->id,
@@ -96,6 +98,8 @@ class BookingPresenter
                 'refundedCents' => $payment->refunded_cents,
             ] : null,
             'canCancel' => $this->bookings->isCancellable($booking),
+            'canReschedule' => $this->bookings->canReschedule($booking),
+            'canEmailReceipt' => $this->bookings->hasReceipt($booking),
             'refundIfCancelledCents' => $this->bookings->refundIfCancelledNow($booking),
             'joinOpensAt' => $booking->status === Booking::CONFIRMED ? Iso::utc($joinOpensAt) : null,
             'createdAt' => Iso::utc($booking->created_at),

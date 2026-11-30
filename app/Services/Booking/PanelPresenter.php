@@ -69,6 +69,7 @@ class PanelPresenter
             'cancelledAt' => $booking->cancelled_at ? Iso::utc($booking->cancelled_at) : null,
             'startsAt' => Iso::utc($booking->starts_at),
             'endsAt' => Iso::utc($booking->ends_at),
+            'rescheduledAt' => $booking->rescheduled_at ? Iso::utc($booking->rescheduled_at) : null,
             'client' => ['name' => $booking->user->name, 'email' => $booking->user->email],
             'therapist' => ['id' => $booking->therapist->id, 'name' => $booking->therapist->user->name],
             'priceCents' => $booking->price_cents,

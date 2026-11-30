@@ -76,6 +76,8 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     Route::post('me/bookings', [BookingController::class, 'store'])->middleware(['throttle:bookings-create', 'idempotent']);
     Route::get('me/bookings', [BookingController::class, 'index']);
     Route::get('me/bookings/{bookingId}', [BookingController::class, 'show']);
+    Route::patch('me/bookings/{bookingId}', [BookingController::class, 'update'])->middleware('throttle:bookings-update');
+    Route::post('me/bookings/{bookingId}/receipt', [BookingController::class, 'receipt'])->middleware('throttle:booking-receipt');
     Route::post('me/bookings/{bookingId}/cancel', [BookingController::class, 'cancel']);
     Route::post('me/bookings/{bookingId}/video-token', [BookingController::class, 'videoToken'])->middleware('throttle:video-token');
 });
